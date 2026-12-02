@@ -4,6 +4,7 @@ date: 2026-11-30 17:00:00 +0800
 categories: [Blogging]
 tags: [EKS,WIF,ACR,OIDC,UAMI]
 media_subpath: /assets/img/posts/2026-11-30-EKSWIFACR/
+mermaid: true
 ---
 
 # 詳解 Amazon EKS 至 Azure Container Registry 跨雲無密碼認證
