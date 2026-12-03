@@ -108,7 +108,7 @@ PS D:\POC> $k8sToken = kubectl create token $serviceAccount `
 
 程式碼四示範了，要如何取得 EKS 中的短效期JWT，首先要先確認其 Payload 是否正確。
 
-```Jsonc
+```json
 {
   "aud": [
     "api://AzureADTokenExchange"
@@ -254,7 +254,7 @@ PS D:\POC> $acrRefreshToken = $acrResponse.refresh_token
 ```
 程式碼十一　取得ACR Refresh Token
 
-```jsonc
+```json
 {
   "jti": "d19f0289-2828-42c9-83ab-8990f0f9e7b8",
   "sub": "5bbc5eb5-3b7f-4607-9e61-b4b317306d51",
@@ -673,7 +673,7 @@ $acrRefreshToken = $dockerConfig.auths.$acrServer.password
 
 在 external-secret 以及 ACRAccessToken 都建立好後，筆者透過程式碼二十五的範例，確認了 ESO 內的 refresh token 的確有被取回。
 
-```jsonc
+```json
 {
   "jti": "c0df10ff-9807-4fee-b6f8-756cd10fea4b",
   "nbf": 1795956973, // Sun Nov 29 2026 20:56:13 GMT+08
