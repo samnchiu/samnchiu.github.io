@@ -8,7 +8,6 @@ lang: en
 permalink: /posts/EKSWIFACR-EN/
 media_subpath: /assets/img/posts/2026-11-30-EKSWIFACR/
 mermaid: true
-published: false
 ---
 
 > This article was originally published in [Traditional Chinese (繁體中文)](/posts/EKSWIFACR/).
@@ -33,11 +32,16 @@ On `Amazon Elastic Kubernetes Service`, we were weighing two options.
   - 🤔 `imagePullSecrets` (higher architectural complexity). This is the most common approach, but it raises questions about centralized credential management, expiration, and rotation. We might need AWS Secrets Manager or Azure Key Vault with an `ExternalSecret`, and the secrets service would still need a way to authenticate across clouds.
   - 🤔 `ECR` (higher operational complexity). We could periodically synchronize images from ACR to Amazon Elastic Container Registry (ECR) and use the EKS node IAM role for image pulls on EC2-backed nodes, without distributing static registry passwords. Operating another registry would bring its own identity and access governance considerations involving the AWS team.
 
+![alt text](1.png)
+_Figure 1. Trade off_
+
 As I looked into alternatives, I found that `Amazon Elastic Kubernetes Service` exposes native capabilities that support workload identity federation. The federated trust can be scoped to a specific Kubernetes service account within a namespace through a federated identity credential configured on the Azure identity. I decided to test that approach.
 
 ## Phase 1 — Establishing Trust Across Clouds
 
 I wanted to see whether I could use a service account JWT issued by Amazon EKS to obtain a Microsoft Entra access token for an Azure user-assigned managed identity through workload identity federation. I could then exchange it for a short-lived Azure Container Registry credential that the EKS container runtime could use to pull images.
+
+The sample code and configuration files for this experiment are in the [GitHub example repository](https://github.com/samnchiu/EKSWIFACR).
 
 > **Note on the experimental evidence:** I conducted the full token exchange and image pull workflow as a single end-to-end experiment. When writing this article, I reorganized the experimental material to explain the individual stages of authentication and token exchange in a logical sequence, rather than reproduce the experiment in chronological order. As a result, the issuance timestamps in Listings 5, 10, and 12 do not follow the sequence in which the tokens are introduced here. The payloads illustrate the individual token types observed during the experiment and should not be interpreted as a timestamp-correlated trace of a single token exchange. All original claim values have been preserved.
 
@@ -201,11 +205,11 @@ Once the deployment completed, the Azure resources were ready.
 
 > The UAMI client ID is `c727e619-0c58-4da6-aa79-aa0d03e0f579`.
 
-![alt text](1.png)
-_Figure 1. Federated identity credential for the UAMI_
-
 ![alt text](2.png)
-_Figure 2. `AcrPull` role assignment for the UAMI_
+_Figure 2. Federated identity credential for the UAMI_
+
+![alt text](3.png)
+_Figure 3. `AcrPull` role assignment for the UAMI_
 
 #### Experiment 3 — Exchange the EKS JWT for Registry Credentials
 
@@ -368,9 +372,9 @@ Listing 15 confirms that the image pull succeeded. The EKS kubelet and container
 
 ### End-to-End Token Exchange Sequence
 
-With AI assistance, it’s easy to turn a discussion into a `sequence diagram`. A diagram helps check who does what at each step. If the exchanges are starting to blur together, follow Figure 3 alongside the steps above.
+With AI assistance, it’s easy to turn a discussion into a `sequence diagram`. A diagram helps check who does what at each step. If the exchanges are starting to blur together, follow Figure 4 alongside the steps above.
 
-Figure 3 focuses on the flow I verified before introducing ESO. It breaks the flow into workload identity federation, registry authentication, and the image pull itself.
+Figure 4 focuses on the flow I verified before introducing ESO. It breaks the flow into workload identity federation, registry authentication, and the image pull itself.
 
 For readability, the diagram combines the kubelet and the container runtime into a single participant and represents the Kubernetes Secret as a logical participant. The EKS public OIDC discovery and JSON Web Key Set (JWKS) endpoints are shown separately from the Kubernetes API server, since Microsoft Entra ID uses those public endpoints to validate the external JWT rather than calling the TokenRequest API. Microsoft Entra ID can cache the JWKS, so it may reuse the keys across token exchanges. The registry client may also reuse an access token it already has.
 
@@ -430,7 +434,7 @@ sequenceDiagram
         R->>R: Start Container
     end
 ```
-Figure 3. Token exchange and image pull sequence diagram
+_Figure 4. Token exchange and image pull sequence diagram_
 
 The experiment illustrates an important distinction. **A passwordless flow can still use credentials.**
 
@@ -440,15 +444,21 @@ At this point, I had used EKS and Microsoft Entra ID to federate into a `UAMI` a
 
 Table 1 summarizes the credentials involved. My next step was to see whether `External Secrets Operator` could keep the registry credential up to date.
 
-| Token              | Issuer   | Presented to           | Purpose                            |
-| ------------------ | -------- | ---------------------- | ---------------------------------- |
-| Kubernetes SA JWT  | EKS      | Entra ID               | Prove the external identity        |
-| Entra Access Token | Entra ID | ACR Token Service      | Prove the Azure identity           |
-| ACR Refresh Token  | ACR      | Registry Token Service | Obtain a resource access token     |
-| ACR Access Token   | ACR      | Registry API           | Access the specified repository    |
+| Token              | Issuer   | Presented to           | Purpose                         |
+| ------------------ | -------- | ---------------------- | ------------------------------- |
+| Kubernetes SA JWT  | EKS      | Entra ID               | Prove the external identity     |
+| Entra Access Token | Entra ID | ACR Token Service      | Prove the Azure identity        |
+| ACR Refresh Token  | ACR      | Registry Token Service | Obtain a resource access token  |
+| ACR Access Token   | ACR      | Registry API           | Access the specified repository |
+
 Table 1. Roles of the four tokens
 
 ## Phase 2 — Automating Credential Refresh with External Secrets Operator
+
+
+![alt text](5.png)
+_Figure 5. End-to-end cross-cloud authentication flow with ESO_
+
 
 In Phase 1, I verified that cross-cloud authentication worked, exchanged tokens by hand to get an ACR refresh token, and pulled the image. I could have put those steps in a Kubernetes CronJob, but that would leave us with another job to maintain. After talking it over with colleagues, we still expected to need cross-cloud access to Azure Key Vault, so we anticipated adopting External Secrets Operator (ESO) anyway. **In this phase, I used ESO with workload identity federation to obtain and refresh an ACR refresh token automatically and store it in a Kubernetes Secret. During image pulls, the container runtime could then exchange the refresh token for the ACR access token it needed. This automated both cross-cloud authentication and ongoing credential refresh.**
 
@@ -484,10 +494,10 @@ Listing 16. Looking up the rebuilt cluster’s issuer and redeploying the UAMI f
 
 Before rerunning the deployment, update `oidcIssuer` in `main.bicepparam` to the new issuer returned by EKS, and select the intended Azure subscription as described in Phase 1. Retrieving `$issuer` alone does not update the parameter file.
 
-![alt text](3.png)
-Figure 4. Updated OIDC issuer in the UAMI’s federated identity credential
+![alt text](6.png)
+_Figure 6. Updated OIDC issuer in the UAMI’s federated identity credential_
 
-Figure 4 shows the new EKS cluster’s OIDC issuer on the UAMI’s federated identity credential. With that part of the cross-cloud trust configured, I could move on to testing ESO.
+Figure 6 shows the new EKS cluster’s OIDC issuer on the UAMI’s federated identity credential. With that part of the cross-cloud trust configured, I could move on to testing ESO.
 
 #### Recreate the Namespace and ServiceAccount
 

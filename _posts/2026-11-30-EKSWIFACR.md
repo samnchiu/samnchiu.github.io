@@ -7,6 +7,8 @@ media_subpath: /assets/img/posts/2026-11-30-EKSWIFACR/
 mermaid: true
 ---
 
+> AI 翻譯的 [English (英文版)](/posts/EKSWIFACR-EN/).
+
 # 詳解 Amazon EKS 至 Azure Container Registry 跨雲無密碼認證
 
 應用程式與系統透過無密碼的方式進行服務的認證，在這個AI時代已經越來越被重視。AI開發出來的效率即使再快，技術人員還是有其義務理解，介於系統與外部相依對象(資料庫帳號密碼\API Key 等都算是)之間的機密管理議題。
@@ -27,11 +29,18 @@ mermaid: true
   - 🤔`imagePullSecrets`(架構複雜度高) ：最常見，但存在統一密碼管理與到期輪替議題，可能須搭配 Secret Manager 或 Azure Key Valut + External Secret Object，但跨雲又存在該服務的跨雲身分驗證問題。
   - 🤔`ECR`(管理複雜度高)：可選擇定期同步ACR，並透過無密碼化讓kubelet ，但多一座設施就會存在獨立於 AWS 團隊身分與權限治理議題。
 
+![alt text](1.png)
+圖一　權衡
+
 後來在探索下，發現了 `Amazon Elastic Kubernetes Service` 原生支援 Workload Identity Federation 的認證方式，顆粒度可以細緻到 Namespace。因此萌生了從這條路探索可行性。
 
 ## 第一階段：跨雲信任的研究
 
 這次的探索標的是透過 Amazon EKS 所簽發的 Service Account JWT，利用 Workload Identity Federation 取得 Azure User Assigned Managed Identity 的 Access Token，進而取得 Azure Container Registry 的短效登入憑證，供 EKS 的 Container Runtime 拉取映像檔。
+
+實驗用的範例程式與設定檔放在 [GitHub 範例程式庫](https://github.com/samnchiu/EKSWIFACR)。
+
+> **關於實驗紀錄的時間戳。** 筆者在同一次端到端實驗中完成了權杖交換與映像檔拉取。撰寫本文時，筆者依照認證與權杖交換的流程重新整理實驗紀錄。因此，程式碼五、十、十二中的簽發時間（`iat`）與本文介紹各種權杖的順序不一致。這些 payload 用於說明實驗中觀察到的各種權杖，無法依時間戳串成一筆完整的交換紀錄。所有 JWT claim 值均照錄原始紀錄。
 
 後續文章將使用較多的縮寫，列舉如下：
 
@@ -190,11 +199,11 @@ PS D:\POC\azure> az deployment group create `
 
 > 註：UAMI Client ID 為：`c727e619-0c58-4da6-aa79-aa0d03e0f579`
 
-![alt text](1.png)
-_圖一　UAMI 的同盟認證_
-
 ![alt text](2.png)
-_圖二　UAMI 的 AcrPull 授權_
+_圖二　UAMI 的同盟認證_
+
+![alt text](3.png)
+_圖三　UAMI 的 AcrPull 授權_
 
 #### 實驗三：帶著JWT Token 取得權限
 
@@ -359,9 +368,9 @@ hello-api-7969c4f685-wxx58   1/1     Running   0          44s
 
 ### 完整的 Token Exchange Sequence Diagram
 
-現在有AI 協助的下，可以在討論後很輕易的產出`Sequence Diagram`，這是一個確認每個流程與角色的利器，讀者如果已經被弄得頭昏眼花，可以仔細看看圖三，並與前面每個動作對照。
+現在有AI 協助的下，可以在討論後很輕易的產出`Sequence Diagram`，這是一個確認每個流程與角色的利器，讀者如果已經被弄得頭昏眼花，可以仔細看看圖四，並與前面每個動作對照。
 
-圖三刻意不加入 ESO，呈現這次已經實際驗證成功的原生機制，並將 WIF、Registry Authentication、Image Pull 三個階段分開。
+圖四刻意不加入 ESO，呈現這次已經實際驗證成功的原生機制，並將 WIF、Registry Authentication、Image Pull 三個階段分開。
 
 為了讓圖容易閱讀，這裡將 Kubernetes 公開的 OIDC Discovery/JWKS Endpoint 歸在 EKS 一側，也將 Kubelet 與 Container Runtime 合併為一個參與者。實際上 Entra ID 可以快取 JWKS，不一定每次交換 Token 都重新下載；Registry Client 也可能重用已取得的 Access Token。
 
@@ -420,7 +429,7 @@ sequenceDiagram
         R->>R: Start Container
     end
 ```
-圖三　Sequence Diagram
+圖四　Sequence Diagram
 
 從上面的實驗中可以注意到**無密碼化（Passwordless）並不代表沒有憑證（Credentialless）**。
 
@@ -436,9 +445,14 @@ sequenceDiagram
 | Entra Access Token | Entra ID | ACR Token Service      | 證明 Azure 身分     |
 | ACR Refresh Token  | ACR      | Registry Token Service | 取得資源存取憑證    |
 | ACR Access Token   | ACR      | Registry API           | 存取指定 Repository |
+
 表一　四種 Token 的責任
 
 ## 第二階段：External Secrets Operator 的持續更新
+
+
+![alt text](5.png)
+_圖五　ESO 跨雲認證全局_
 
 前一階段談到了，跨雲認證以及手動取得ACR 的refresh token的可行性，並也完成了Pull Image 的任務。但實務上不可能永遠依賴手工作業，若要將前階段的程序撰寫成一個 cronjob 也未嘗不可，但始終多了一段需要自行維護的任務。經內部與同事討論後，未來跨雲取得 Azure Keyvault 的需求依然存在，因此未來將會導入 External Secrets Operator (ESO)也勢在必行。因此**此階段任務將透過 ESO，利用 Workload Identity Federation 自動取得並持續更新 ACR Refresh Token，並將其存放至 Kubernetes Secret，供 Container Runtime 在拉取映像檔時交換所需的 ACR Access Token，讓跨雲認證與短效憑證更新的作業能夠自動化且持續運行。**
 
@@ -473,10 +487,10 @@ PS D:\POC> az deployment group create `
 程式碼十六　重建基礎設施與更新 UAMI WIF
 
 
-![alt text](3.png)
-圖四　UAMI 更新後的 Issuer
+![alt text](6.png)
+圖六　UAMI 更新後的 Issuer
 
-從圖四可以看出，新建立的EKS 的OIDC 節點已經被更新到UAMI 的WIF中，這表示跨雲的聯盟認證初步已經設定完成，接下來就是實驗ESO。
+從圖六可以看出，新建立的EKS 的OIDC 節點已經被更新到UAMI 的WIF中，這表示跨雲的聯盟認證初步已經設定完成，接下來就是實驗ESO。
 
 #### Namespace 與 ServiceAccount 的重建
 
@@ -603,6 +617,7 @@ acraccesstoken.generators.external-secrets.io/acr-token-generator created
 
 > 註：檔案請參考 /POC/kubernetes/external-secret.yaml
 
+{% raw %}
 ```yaml
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
@@ -637,6 +652,8 @@ spec:
           kind: ACRAccessToken
           name: acr-token-generator
 ```
+{% endraw %}
+
 程式碼二十三　ExternalSecret：acr-pull-secret
 
 ```powershell
