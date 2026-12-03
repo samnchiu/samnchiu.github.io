@@ -2,14 +2,14 @@
 title: 詳解 Amazon EKS 至 Azure Container Registry 跨雲無密碼認證
 date: 2026-11-30 17:00:00 +0800
 categories: [Blogging]
-tags: [EKS,WIF,ACR,OIDC,UAMI]
+tags: [EKS,WIF,ACR,OIDC,UAMI,ESO]
 media_subpath: /assets/img/posts/2026-11-30-EKSWIFACR/
 mermaid: true
 ---
 
 > AI 翻譯的 [English (英文版)](/posts/EKSWIFACR-EN/).
 
-# 詳解 Amazon EKS 至 Azure Container Registry 跨雲無密碼認證
+*理解跨雲之間如何利用 Workload Identity Federation 認證流程與 External Secret Object 自動輪替原理*
 
 應用程式與系統透過無密碼的方式進行服務的認證，在這個AI時代已經越來越被重視。AI開發出來的效率即使再快，技術人員還是有其義務理解，介於系統與外部相依對象(資料庫帳號密碼\API Key 等都算是)之間的機密管理議題。
 
